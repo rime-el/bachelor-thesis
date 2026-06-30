@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Geo Raster Map</title>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    body{margin: 0;font-family:Arial;}
+    #container { display:flex;height:100vh; }
+    #controls { width: 300px;padding:20px; background:#f4f4f4; border-right: 1px solid #ccc; display: flex; flex-direction: column; }
+    #map {flex: 1;}
+    select,button {width: 100%;margin-top:10px;padding: 8px; }
+    #queryLabel{margin-top:20px;font-weight:bold;font-size: 13px; }
+    #queryTextarea {margin-top:6px;flex:1;width: 100%;
+      font-family:Arial,sans-serif;font-size: 11px;
+      padding: 6px;box-sizing:border-box;
+      resize:none;border:1px solid #ccc;
+      background:#fff;
+    }
+    #runQueryButton {background:#4a7c4e;color:#fff; }
+    #statusMsg{margin-top:8px;font-size:12px;color:#333;min-height:18px;}
+  </style>
+</head>
+<body>
+<div id="container">
+  <div id="controls">
+    <h3>Raster Query</h3>
+
+    <label>Polygon</label>
+    <select id="polygonSelect">
+       <option value="">--select region--</option>
+    </select>
+    <label>Coverage</label>
+    <select id="coverageSelect">
+      <option value="">--select coverage--</option>
+      <option value="BlueMarbleCov">Blue Marble</option>
+      <option value="RadianceColorScaled">Radiance Color Scaled</option>
+      <option value="AvgTemperatureColor">Avg Temperature Color</option>
+    </select>
+    <button id="loadButton">Load Raster</button>
+    <div id="queryLabel">WCPS Query</div>
+    <button id="runQueryButton">Run Query</button>
+    <div id="statusMsg"></div>
+    <textarea id="queryTextarea" spellcheck="false"placeholder="Select a polygon and coverage, then click Load Raster.Or, if you prefer, you can write your own query and click Run Query. Just keep in mind that any query you enter will be sent directly to Rasdaman as-is."></textarea>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script>
+  var map = L.map('map').setView([51,10],5);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{ maxZoom:19}).addTo(map);
+
+  var rasterLayer=null;
+
+  function setStatus(msg) {
+    document.getElementById("statusMsg").textContent=msg;
+  }
+
+  function showImage(data) {
+    if (!data.image) {setStatus("Error: No image in response");return;}
+    if (!data.bounds) { setStatus("Error: No bounds in response");return;}
+    if (rasterLayer) map.removeLayer(rasterLayer);
+    rasterLayer=L.imageOverlay(data.image, data.bounds);
+    rasterLayer.addTo(map);
+    rasterLayer.bringToFront();
+    map.fitBounds(data.bounds);
+    setStatus("Done");
+  }
+  function resetSelectors() {
+    document.getElementById("polygonSelect").value ="";
+    document.getElementById("coverageSelect").value ="";
+  }
+  //populate polygon dropdown
+  fetch('/regions')
+    .then(r => r.json())
+    .then(data => {
+      var select= document.getElementById("polygonSelect");
+      data.forEach(function(name) {
+        var option = document.createElement("option");
+        option.value = name;
+        option.text  =name;
+        select.appendChild(option);
+      });
+    });
+
+  //load raster button
+  document.getElementById("loadButton").onclick =function() {
+    var polygon= document.getElementById("polygonSelect").value;
+    var coverage=document.getElementById("coverageSelect").value;
+
+    if (!polygon){ setStatus("Please select a region");return;}
+    if (!coverage){ setStatus("Please select a coverage");return;}
+    setStatus("Loading...");
+
+    fetch('/get_raster?polygon=' + polygon + '&coverage=' + coverage)
+      .then(r =>r.json())
+      .then(data => {if (data.error){ setStatus("Error: " + data.error);return;}showImage(data);})
+      .catch(err => setStatus("Fetch error: " + err));
+
+    fetch('/get_query?polygon=' + polygon + '&coverage=' + coverage)
+      .then(r => r.json())
+      .then(data => {if (data.query) document.getElementById("queryTextarea").value =data.query;})
+      .catch(err => console.error("get_query error:", err));
+  };
+
+  //run query button
+  document.getElementById("runQueryButton").onclick = function() {
+    var query = document.getElementById("queryTextarea").value.trim();
+    var polygon = document.getElementById("polygonSelect").value;
+    if (!query){setStatus("Query is empty");return;}
+    setStatus("Sending query to Rasdaman...");
+
+    fetch('/run_query', {
+      method:'POST',
+      headers:{'Content-Type':'application/json' },
+      body:JSON.stringify({polygon:polygon, query: query })
+    })
+    .then(r =>r.json())
+    .then(data =>{if (data.error){setStatus("Rasdaman error:"+data.error);return;}
+      showImage(data);
+      resetSelectors();
+      setStatus("Done");
+    })
+    .catch(err =>setStatus("Fetch error:"+ err));
+  };
+</script>
+</body>
+</html>
